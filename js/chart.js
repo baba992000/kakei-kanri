@@ -80,7 +80,9 @@ const ChartManager = {
     // カテゴリフィルターチェックボックスの初期化
     initCategoryFilters() {
         // 利用可能な全カテゴリを取得
-        const records = window.KakeiStorage ? window.KakeiStorage.loadRecords() : [];
+        const records = window.KakeiRecordManager
+            ? window.KakeiRecordManager.records
+            : (window.KakeiStorage ? window.KakeiStorage.loadRecords() : []);
         const categories = new Set();
 
         // デフォルトで表示される可能性がある標準カテゴリ（22カテゴリ）
@@ -110,12 +112,23 @@ const ChartManager = {
             const iconSvg = window.CategoryService ? window.CategoryService.getIconSvg(cat, 14) : '';
             const label = document.createElement('label');
             label.className = 'filter-chip active';
-            label.innerHTML = `
-                <input type="checkbox" checked value="${cat}">
-                <span class="chip-content">${iconSvg}<span>${cat}</span></span>
-            `;
 
-            const checkbox = label.querySelector('input');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = true;
+            checkbox.value = cat;
+
+            const chipContent = document.createElement('span');
+            chipContent.className = 'chip-content';
+            chipContent.innerHTML = iconSvg;
+
+            const textSpan = document.createElement('span');
+            textSpan.textContent = cat;
+            chipContent.appendChild(textSpan);
+
+            label.appendChild(checkbox);
+            label.appendChild(chipContent);
+
             checkbox.addEventListener('change', (e) => {
                 if (e.target.checked) {
                     this.selectedCategories.add(cat);
@@ -143,7 +156,9 @@ const ChartManager = {
         const canvas = document.getElementById('monthlyChart');
         if (!canvas) return;
 
-        const records = window.KakeiStorage ? window.KakeiStorage.loadRecords() : [];
+        const records = window.KakeiRecordManager
+            ? window.KakeiRecordManager.records
+            : (window.KakeiStorage ? window.KakeiStorage.loadRecords() : []);
         const features = window.KakeiSettingsManager ? window.KakeiSettingsManager.settings.features : { familyShare: false };
         // 分析タブの家族別フィルタを優先、なければ履歴タブの共用フィルタを参照
         const chartFilterOwnerEl = document.getElementById('chartFilterOwner');
@@ -319,7 +334,9 @@ const ChartManager = {
         const canvas = document.getElementById('categoryChart');
         if (!canvas) return;
 
-        const records = window.KakeiStorage ? window.KakeiStorage.loadRecords() : [];
+        const records = window.KakeiRecordManager
+            ? window.KakeiRecordManager.records
+            : (window.KakeiStorage ? window.KakeiStorage.loadRecords() : []);
         const features = window.KakeiSettingsManager ? window.KakeiSettingsManager.settings.features : { familyShare: false };
         // 分析タブの家族別フィルタを優先、なければ履歴タブの共用フィルタを参照
         const chartFilterOwnerEl2 = document.getElementById('chartFilterOwner');

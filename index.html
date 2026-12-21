@@ -20,7 +20,13 @@
     <!-- Lucide Icons CDN -->
     <script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>
 
+    <!-- Supabase JS SDK (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <script defer src="js/supabaseConfig.js"></script>
+    <script defer src="js/supabase.js"></script>
     <script defer src="js/storage.js"></script>
+    <script defer src="js/auth.js"></script>
     <script defer src="js/categories.js"></script>
     <script defer src="js/settings.js"></script>
     <script defer src="js/calendar.js"></script>
@@ -36,7 +42,16 @@
     <header>
         <div class="header-container">
             <h1><span class="logo-icon">💰</span>家計管理アプリ</h1>
-            <button id="toggleDarkMode" class="btn-secondary">🌙 ダークモード</button>
+            <div class="header-actions">
+                <div id="headerAuthArea" class="header-auth-area">
+                    <span id="headerSyncBadge" class="sync-status-badge sync-guest" title="保存状態">💾 端末のみ保存</span>
+                    <span id="headerUserEmail" class="header-user-email" style="display: none;"></span>
+                    <button type="button" id="syncNowBtn" class="btn-secondary btn-header-compact" style="display: none;" title="最新データを再読み込み">🔄 同期</button>
+                    <button type="button" id="openAuthModalBtn" class="btn-secondary btn-header-compact">🔐 ログイン / 登録</button>
+                    <button type="button" id="headerLogoutBtn" class="btn-secondary btn-header-compact" style="display: none;">ログアウト</button>
+                </div>
+                <button id="toggleDarkMode" class="btn-secondary">🌙 ダークモード</button>
+            </div>
         </div>
     </header>
 
@@ -446,6 +461,37 @@
 
         <!-- 設定画面 -->
         <section id="tab-settings" class="tab-content">
+            <!-- アカウント・クラウド同期設定 -->
+            <div class="card card-account-sync">
+                <h2>☁️ アカウント・クラウド同期</h2>
+                <p class="settings-desc">Supabaseアカウントでログインすると、PCとスマートフォンで同じ家計簿データを共有・保存できます。</p>
+
+                <div id="settingsAuthGuestView" class="account-status-box">
+                    <div class="account-status-info">
+                        <span class="account-status-pill pill-guest">未ログイン（ゲストモード）</span>
+                        <p class="account-status-note">現在データはこの端末のブラウザ（localStorage）にのみ保存されています。ログインすると既存データをクラウドへ移行できます。</p>
+                    </div>
+                    <div class="account-status-actions">
+                        <button type="button" id="settingsOpenAuthBtn" class="btn-primary">🔐 ログイン / 新規登録</button>
+                    </div>
+                </div>
+
+                <div id="settingsAuthUserView" class="account-status-box" style="display: none;">
+                    <div class="account-status-info">
+                        <span class="account-status-pill pill-synced">☁️ クラウド同期中</span>
+                        <div class="account-meta-row">
+                            <span>ログイン中アカウント: <strong id="settingsUserEmail">-</strong></span>
+                            <span class="account-sync-time">最終同期: <span id="settingsLastSyncTime">-</span></span>
+                        </div>
+                    </div>
+                    <div class="account-status-actions">
+                        <button type="button" id="settingsSyncNowBtn" class="btn-secondary">🔄 今すぐ同期</button>
+                        <button type="button" id="settingsMigrateLocalBtn" class="btn-secondary" style="display: none;">📤 端末データをクラウドへ移行</button>
+                        <button type="button" id="settingsLogoutBtn" class="btn-danger">ログアウト</button>
+                    </div>
+                </div>
+            </div>
+
             <!-- テーマとアクセシビリティ -->
             <div class="card">
                 <h2>テーマと表示設定</h2>
@@ -972,6 +1018,72 @@
                 <div class="modal-footer">
                     <button type="button" id="fillOnlyVoiceRecordBtn" class="btn-secondary" disabled>フォームに反映のみ</button>
                     <button type="button" id="applyVoiceRecordBtn" class="btn-primary" disabled>反映して保存する</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 認証（ログイン / 新規登録）モーダル -->
+        <div id="authModal" class="modal">
+            <div class="modal-content auth-modal-content">
+                <div class="modal-header">
+                    <h2 id="authModalTitle">🔐 アカウント登録・ログイン</h2>
+                    <button type="button" id="closeAuthModalBtn" class="btn-close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="auth-mode-tabs" role="tablist">
+                        <button type="button" id="authTabSignIn" class="auth-tab-btn active" data-mode="signin">ログイン</button>
+                        <button type="button" id="authTabSignUp" class="auth-tab-btn" data-mode="signup">新規登録</button>
+                    </div>
+
+                    <div id="authConfigNotice" class="auth-notice-box" style="display: none;"></div>
+
+                    <form id="authForm" novalidate>
+                        <div class="form-row">
+                            <label for="authEmail">メールアドレス</label>
+                            <input type="email" id="authEmail" placeholder="example@email.com" autocomplete="email" required>
+                        </div>
+
+                        <div class="form-row">
+                            <label for="authPassword">パスワード（6文字以上）</label>
+                            <input type="password" id="authPassword" placeholder="6文字以上で入力" autocomplete="current-password" required>
+                        </div>
+
+                        <div class="form-row" id="authPasswordConfirmRow" style="display: none;">
+                            <label for="authPasswordConfirm">パスワード（確認）</label>
+                            <input type="password" id="authPasswordConfirm" placeholder="もう一度パスワードを入力" autocomplete="new-password">
+                        </div>
+
+                        <div id="authMessage" class="auth-message" style="display: none;"></div>
+
+                        <div class="auth-form-actions">
+                            <button type="submit" id="authSubmitBtn" class="btn-primary">ログインする</button>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" id="cancelAuthModalBtn" class="btn-secondary">ゲストのまま続ける</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 既存ローカルデータ移行モーダル -->
+        <div id="migrationModal" class="modal">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2>📤 既存データのクラウド移行</h2>
+                    <button type="button" id="closeMigrationModalBtn" class="btn-close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p id="migrationSummaryText" class="migration-summary-text"></p>
+                    <div class="migration-detail-box">
+                        <p>・重複IDは自動でスキップされるため、同じデータが二重登録される心配はありません。</p>
+                        <p>・移行完了後、この端末の未移行キャッシュを整理して他アカウントとの混在を防ぎます。</p>
+                    </div>
+                    <div id="migrationStatusMsg" class="auth-message" style="display: none;"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" id="skipMigrationBtn" class="btn-secondary">移行せずクラウドのみ使用</button>
+                    <button type="button" id="confirmMigrationBtn" class="btn-primary">クラウドへ移行する</button>
                 </div>
             </div>
         </div>

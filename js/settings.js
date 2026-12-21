@@ -190,10 +190,35 @@ const SettingsManager = {
         }
     },
 
-    // 設定をLocalStorageに保存
+    // 設定を保存（ゲスト時はlocalStorage、ログイン時はクラウド同期）
     saveSettings() {
         if (window.KakeiStorage) {
             window.KakeiStorage.saveSettings(this.settings);
+            if (window.KakeiStorage.isCloudActive()) {
+                const speechSettings = window.KakeiSpeechManager ? window.KakeiSpeechManager.settings : null;
+                window.KakeiStorage.saveSettingsAsync(this.settings, speechSettings)
+                    .then(() => {
+                        if (window.KakeiAuthManager) window.KakeiAuthManager.updateAuthUI();
+                    })
+                    .catch(err => {
+                        console.error('クラウドへの設定保存に失敗しました:', err);
+                    });
+            }
+        }
+    },
+
+    // ストレージから設定を再読み込みして適用
+    reloadFromStorage() {
+        if (window.KakeiStorage) {
+            this.settings = window.KakeiStorage.loadSettings();
+        }
+        this.applyTheme();
+        this.applyDarkMode();
+        this.applyFontSize();
+        this.applyFeatures();
+        this.syncUIWithSettings();
+        if (window.KakeiRecordManager && typeof window.KakeiRecordManager.updateFormCategoryOptions === 'function') {
+            window.KakeiRecordManager.updateFormCategoryOptions('');
         }
     },
 
@@ -360,7 +385,7 @@ const SettingsManager = {
         if (!file) return;
 
         const reader = new FileReader();
-        reader.onload = (event) => {
+        reader.onload = async (event) => {
             try {
                 const text = event.target.result;
                 const lines = text.split('\n');
@@ -392,14 +417,18 @@ const SettingsManager = {
 
                     if (!date || isNaN(amount)) continue;
 
+                    const newId = window.KakeiStorage && typeof window.KakeiStorage.generateId === 'function'
+                        ? window.KakeiStorage.generateId()
+                        : 'rec_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9) + '_' + i;
+
                     importedRecords.push({
-                        id: 'rec_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9) + '_' + i,
+                        id: newId,
                         date,
                         type,
                         category,
                         amount,
                         memo,
-                        owner,
+                        owner: owner || '自分',
                         account
                     });
                 }
@@ -410,25 +439,36 @@ const SettingsManager = {
                 }
 
                 if (confirm(`${importedRecords.length} 件のデータをインポートします。既存のデータに追加しますか？`)) {
-                    if (window.KakeiRecordManager) {
+                    if (window.KakeiStorage && typeof window.KakeiStorage.addRecordsBulkAsync === 'function') {
+                        await window.KakeiStorage.addRecordsBulkAsync(importedRecords);
+                        if (window.KakeiRecordManager) {
+                            window.KakeiRecordManager.records = window.KakeiStorage.loadRecords();
+                        }
+                    } else if (window.KakeiRecordManager) {
                         window.KakeiRecordManager.records.push(...importedRecords);
                         if (window.KakeiStorage) {
                             window.KakeiStorage.saveRecords(window.KakeiRecordManager.records);
                         }
+                    }
 
+                    if (window.KakeiRecordManager) {
                         // 各種再描画
                         window.KakeiRecordManager.renderRecords();
                         window.KakeiRecordManager.updateSummary();
-                        if (window.KakeiJointAccountManager) window.KakeiJointAccountManager.renderAll();
-                        if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
-                        if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
-
-                        alert('CSVインポートが完了しました。');
                     }
+                    if (window.KakeiJointAccountManager) window.KakeiJointAccountManager.renderAll();
+                    if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
+                    if (window.KakeiChartManager) {
+                        window.KakeiChartManager.initCategoryFilters();
+                        window.KakeiChartManager.refreshCharts();
+                    }
+                    if (window.KakeiAuthManager) window.KakeiAuthManager.updateAuthUI();
+
+                    alert('CSVインポートが完了しました。');
                 }
             } catch (err) {
-                console.error('CSVパースエラー:', err);
-                alert('ファイルの読み込み中にエラーが発生しました。');
+                console.error('CSVパース・保存エラー:', err);
+                alert('ファイルの読み込みまたはクラウド保存中にエラーが発生しました。');
             }
             // inputの値をリセットして、同じファイルを再度選択可能にする
             e.target.value = '';
@@ -442,6 +482,7 @@ const SettingsManager = {
         const backupData = {
             version: '1.0',
             settings: this.settings,
+            speechSettings: window.KakeiSpeechManager ? window.KakeiSpeechManager.settings : undefined,
             records: records
         };
 
@@ -463,7 +504,7 @@ const SettingsManager = {
         if (!file) return;
 
         const reader = new FileReader();
-        reader.onload = (event) => {
+        reader.onload = async (event) => {
             try {
                 const backupData = JSON.parse(event.target.result);
                 if (!backupData.records || !backupData.settings) {
@@ -472,19 +513,32 @@ const SettingsManager = {
                 }
 
                 if (confirm('バックアップを復元します。現在のデータおよび設定はすべて上書きされます。よろしいですか？')) {
-                    // 設定の上書き
-                    this.settings = {
+                    // 設定をマージ
+                    const mergedSettings = {
                         ...this.settings,
                         ...backupData.settings,
-                        features: { ...(this.settings.features || {}), ...(backupData.settings.features || {}) }
+                        features: { ...(this.settings.features || {}), ...(backupData.settings.features || {}) },
+                        jointAccount: { ...(this.settings.jointAccount || {}), ...(backupData.settings.jointAccount || {}) }
                     };
-                    this.saveSettings();
+                    const speechSettings = backupData.speechSettings || (window.KakeiSpeechManager ? window.KakeiSpeechManager.settings : null);
 
-                    // レコードの上書き
-                    if (window.KakeiRecordManager) {
-                        window.KakeiRecordManager.records = backupData.records;
-                        if (window.KakeiStorage) {
-                            window.KakeiStorage.saveRecords(backupData.records);
+                    if (window.KakeiStorage && typeof window.KakeiStorage.replaceAllBackupAsync === 'function') {
+                        await window.KakeiStorage.replaceAllBackupAsync(mergedSettings, speechSettings, backupData.records);
+                        this.settings = window.KakeiStorage.loadSettings();
+                        if (window.KakeiRecordManager) {
+                            window.KakeiRecordManager.records = window.KakeiStorage.loadRecords();
+                        }
+                        if (window.KakeiSpeechManager && typeof window.KakeiSpeechManager.reloadFromStorage === 'function') {
+                            window.KakeiSpeechManager.reloadFromStorage();
+                        }
+                    } else {
+                        this.settings = mergedSettings;
+                        this.saveSettings();
+                        if (window.KakeiRecordManager) {
+                            window.KakeiRecordManager.records = backupData.records;
+                            if (window.KakeiStorage) {
+                                window.KakeiStorage.saveRecords(backupData.records);
+                            }
                         }
                     }
 
@@ -502,13 +556,17 @@ const SettingsManager = {
                     }
                     if (window.KakeiJointAccountManager) window.KakeiJointAccountManager.renderAll();
                     if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
-                    if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
+                    if (window.KakeiChartManager) {
+                        window.KakeiChartManager.initCategoryFilters();
+                        window.KakeiChartManager.refreshCharts();
+                    }
+                    if (window.KakeiAuthManager) window.KakeiAuthManager.updateAuthUI();
 
                     alert('データの復元が完了しました！');
                 }
             } catch (err) {
                 console.error('JSON復元エラー:', err);
-                alert('バックアップファイルの読み込みに失敗しました。ファイルが破損している可能性があります。');
+                alert('バックアップの読み込みまたはクラウド復元に失敗しました。\n' + (err.message || 'ファイルが破損している可能性があります。'));
             }
             e.target.value = '';
         };

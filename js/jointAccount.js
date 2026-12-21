@@ -362,7 +362,7 @@ const JointAccountManager = {
         if (!file) return;
 
         const reader = new FileReader();
-        reader.onload = (event) => {
+        reader.onload = async (event) => {
             try {
                 const text = event.target.result;
                 const lines = text.split('\n');
@@ -394,8 +394,12 @@ const JointAccountManager = {
                         category = 'その他';
                     }
 
+                    const newId = window.KakeiStorage && typeof window.KakeiStorage.generateId === 'function'
+                        ? window.KakeiStorage.generateId()
+                        : 'rec_joint_csv_' + Date.now() + '_' + i;
+
                     imported.push({
-                        id: 'rec_joint_csv_' + Date.now() + '_' + i,
+                        id: newId,
                         date,
                         type,
                         category,
@@ -412,23 +416,32 @@ const JointAccountManager = {
                 }
 
                 if (confirm(`共同口座明細から ${imported.length} 件のデータを取り込みますか？`)) {
-                    if (window.KakeiRecordManager) {
+                    if (window.KakeiStorage && typeof window.KakeiStorage.addRecordsBulkAsync === 'function') {
+                        await window.KakeiStorage.addRecordsBulkAsync(imported);
+                        if (window.KakeiRecordManager) {
+                            window.KakeiRecordManager.records = window.KakeiStorage.loadRecords();
+                        }
+                    } else if (window.KakeiRecordManager) {
                         window.KakeiRecordManager.records.push(...imported);
                         if (window.KakeiStorage) {
                             window.KakeiStorage.saveRecords(window.KakeiRecordManager.records);
                         }
+                    }
+
+                    if (window.KakeiRecordManager) {
                         window.KakeiRecordManager.renderRecords();
                         window.KakeiRecordManager.updateSummary();
                     }
                     this.renderAll();
                     if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
                     if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
+                    if (window.KakeiAuthManager) window.KakeiAuthManager.updateAuthUI();
 
                     alert('共同口座のCSV明細を取り込みました！');
                 }
             } catch (err) {
                 console.error('共同口座CSV取り込みエラー:', err);
-                alert('ファイル読み込みに失敗しました。');
+                alert('CSV取り込みまたは保存に失敗しました。');
             }
             e.target.value = '';
         };
@@ -436,7 +449,7 @@ const JointAccountManager = {
     },
 
     // 精算記録を自動登録
-    recordSettlement() {
+    async recordSettlement() {
         const metrics = this.getJointMetrics();
         if (metrics.settlementType === 'balanced' || metrics.settlementDiff <= 0) {
             alert('精算の必要はありません。');
@@ -454,9 +467,13 @@ const JointAccountManager = {
         const receiver = metrics.settlementType === 'partner_owes_me' ? '自分' : 'パートナー';
 
         if (confirm(`【生活費精算の記録】\n${payer}から${receiver}へ ${this.formatYen(diffYen)} の支払いを「精算完了」として家計簿に記録しますか？`)) {
+            const newId = window.KakeiStorage && typeof window.KakeiStorage.generateId === 'function'
+                ? window.KakeiStorage.generateId()
+                : 'rec_settle_' + Date.now();
+
             // 精算レコードを追加
             const settlementRecord = {
-                id: 'rec_settle_' + Date.now(),
+                id: newId,
                 date: todayStr,
                 type: '貯金',
                 category: '普通預金',
@@ -466,20 +483,34 @@ const JointAccountManager = {
                 account: 'joint'
             };
 
-            if (window.KakeiRecordManager) {
-                window.KakeiRecordManager.records.push(settlementRecord);
-                if (window.KakeiStorage) {
-                    window.KakeiStorage.saveRecords(window.KakeiRecordManager.records);
+            try {
+                if (window.KakeiStorage && typeof window.KakeiStorage.addRecordAsync === 'function') {
+                    await window.KakeiStorage.addRecordAsync(settlementRecord);
+                    if (window.KakeiRecordManager) {
+                        window.KakeiRecordManager.records = window.KakeiStorage.loadRecords();
+                    }
+                } else if (window.KakeiRecordManager) {
+                    window.KakeiRecordManager.records.push(settlementRecord);
+                    if (window.KakeiStorage) {
+                        window.KakeiStorage.saveRecords(window.KakeiRecordManager.records);
+                    }
                 }
-                window.KakeiRecordManager.renderRecords();
-                window.KakeiRecordManager.updateSummary();
+
+                if (window.KakeiRecordManager) {
+                    window.KakeiRecordManager.renderRecords();
+                    window.KakeiRecordManager.updateSummary();
+                }
+
+                this.renderAll();
+                if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
+                if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
+                if (window.KakeiAuthManager) window.KakeiAuthManager.updateAuthUI();
+
+                alert('生活費の精算を記録しました！');
+            } catch (err) {
+                console.error('精算記録の保存エラー:', err);
+                alert('精算記録の保存に失敗しました。通信状況をご確認ください。');
             }
-
-            this.renderAll();
-            if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
-            if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
-
-            alert('生活費の精算を記録しました！');
         }
     },
 

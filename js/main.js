@@ -1,7 +1,24 @@
 // アプリケーション全体のエントリーポイント
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     console.log('家計管理アプリを起動します。');
+
+    // 0. 認証状態の初期化とクラウドデータの先行ロード
+    let currentUser = null;
+    if (window.KakeiAuthManager) {
+        currentUser = await window.KakeiAuthManager.init();
+    }
+
+    if (currentUser && window.KakeiStorage) {
+        try {
+            await window.KakeiStorage.syncFromCloud();
+            window.KakeiAuthManager.migrationHandledForSession = true;
+            window.KakeiAuthManager.handledUserId = currentUser.id;
+            window.KakeiAuthManager.updateAuthUI();
+        } catch (err) {
+            console.error('初期クラウド同期エラー:', err);
+        }
+    }
 
     // 1. 設定管理の初期化（テーマやダークモードの即時適用）
     if (window.KakeiSettingsManager) {
@@ -39,6 +56,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // 8. Lucide Iconsの初期化
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
         window.lucide.createIcons();
+    }
+
+    // 9. 認証イベント監視の開始と未移行データの確認
+    if (window.KakeiAuthManager) {
+        window.KakeiAuthManager.bindAuthStateListener();
+        if (currentUser) {
+            await window.KakeiAuthManager.promptMigrationIfLocalExists(false);
+        }
     }
 });
 

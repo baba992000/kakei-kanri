@@ -20,12 +20,13 @@ $RECYCLE.BIN/
 *.swo
 *~
 
-# 環境変数・機密ファイル
+# 環境変数・機密ファイル・Supabase設定
 .env
 .env.local
 .env.*.local
 *.pem
 *.key
+js/supabaseConfig.js
 
 # 依存パッケージ・ビルド成果物（将来的な導入に備えて）
 node_modules/

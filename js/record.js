@@ -43,6 +43,13 @@ const RecordManager = {
         }
     },
 
+    // ストレージキャッシュから再読み込み・再描画
+    reloadFromStorage() {
+        this.records = window.KakeiStorage ? window.KakeiStorage.loadRecords() : [];
+        this.renderRecords();
+        this.updateSummary();
+    },
+
     // 種類セレクトボックスの変更イベントを紐付け（カテゴリの動的切り替え）
     bindTypeChangeEvent() {
         const typeSelect = document.getElementById('type');
@@ -197,7 +204,7 @@ const RecordManager = {
     },
 
     // レコードを追加
-    addRecord() {
+    async addRecord() {
         const dateInput = document.getElementById('date');
         const typeSelect = document.getElementById('type');
         const categorySelect = document.getElementById('category');
@@ -205,6 +212,7 @@ const RecordManager = {
         const memoInput = document.getElementById('memo');
         const ownerSelect = document.getElementById('owner');
         const accountSelect = document.getElementById('account');
+        const addBtn = document.getElementById('addBtn');
 
         // 値の取得
         const date = dateInput ? dateInput.value : '';
@@ -232,9 +240,13 @@ const RecordManager = {
             return;
         }
 
+        const newId = window.KakeiStorage && typeof window.KakeiStorage.generateId === 'function'
+            ? window.KakeiStorage.generateId()
+            : 'rec_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+
         // 新規レコードオブジェクトの作成
         const newRecord = {
-            id: 'rec_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9),
+            id: newId,
             date,
             type,
             category,
@@ -244,32 +256,47 @@ const RecordManager = {
             account
         };
 
-        // レコードの保存
-        this.records.push(newRecord);
-        if (window.KakeiStorage) {
-            window.KakeiStorage.saveRecords(this.records);
+        if (addBtn) addBtn.disabled = true;
+
+        try {
+            let savedRecord = newRecord;
+            if (window.KakeiStorage && typeof window.KakeiStorage.addRecordAsync === 'function') {
+                savedRecord = await window.KakeiStorage.addRecordAsync(newRecord);
+                this.records = window.KakeiStorage.loadRecords();
+            } else {
+                this.records.push(newRecord);
+                if (window.KakeiStorage) {
+                    window.KakeiStorage.saveRecords(this.records);
+                }
+            }
+
+            // UIの更新
+            this.renderRecords();
+            this.updateSummary();
+            this.clearForm();
+
+            // 共同口座マネージャーの更新
+            if (window.KakeiJointAccountManager) {
+                window.KakeiJointAccountManager.renderAll();
+            }
+
+            // カレンダー・グラフの再描画
+            if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
+            if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
+            if (window.KakeiAuthManager) window.KakeiAuthManager.updateAuthUI();
+
+            // 音声読み上げ案内
+            if (window.KakeiSpeechManager) {
+                window.KakeiSpeechManager.speakRecordRegistered(savedRecord);
+            }
+
+            console.log('レコードを追加しました:', savedRecord);
+        } catch (err) {
+            console.error('レコード保存エラー:', err);
+            alert('データの保存に失敗しました。通信状況をご確認のうえ、再度お試しください。\n' + (err.message || ''));
+        } finally {
+            if (addBtn) addBtn.disabled = false;
         }
-
-        // UIの更新
-        this.renderRecords();
-        this.updateSummary();
-        this.clearForm();
-
-        // 共同口座マネージャーの更新
-        if (window.KakeiJointAccountManager) {
-            window.KakeiJointAccountManager.renderAll();
-        }
-
-        // カレンダー・グラフの再描画
-        if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
-        if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
-
-        // 音声読み上げ案内
-        if (window.KakeiSpeechManager) {
-            window.KakeiSpeechManager.speakRecordRegistered(newRecord);
-        }
-
-        console.log('レコードを追加しました:', newRecord);
     },
 
     // フォームのクリア（日付は残す）
@@ -355,7 +382,7 @@ const RecordManager = {
     },
 
     // 編集内容を保存
-    saveEditRecord() {
+    async saveEditRecord() {
         const id = document.getElementById('edit-id').value;
         const date = document.getElementById('edit-date').value;
         const type = document.getElementById('edit-type').value;
@@ -364,6 +391,7 @@ const RecordManager = {
         const memo = document.getElementById('edit-memo').value.trim();
         const owner = document.getElementById('edit-owner') ? document.getElementById('edit-owner').value : '自分';
         const account = document.getElementById('edit-account') ? document.getElementById('edit-account').value : 'personal';
+        const saveModalBtn = document.getElementById('saveModalBtn');
 
         if (!date || !amountStr) {
             alert('日付と金額を入力してください。');
@@ -379,7 +407,7 @@ const RecordManager = {
         // レコードを置換
         const index = this.records.findIndex(r => r.id === id);
         if (index !== -1) {
-            this.records[index] = {
+            const updatedRecord = {
                 ...this.records[index],
                 date,
                 type,
@@ -390,11 +418,60 @@ const RecordManager = {
                 account
             };
 
-            if (window.KakeiStorage) {
-                window.KakeiStorage.saveRecords(this.records);
+            if (saveModalBtn) saveModalBtn.disabled = true;
+
+            try {
+                if (window.KakeiStorage && typeof window.KakeiStorage.updateRecordAsync === 'function') {
+                    await window.KakeiStorage.updateRecordAsync(updatedRecord);
+                    this.records = window.KakeiStorage.loadRecords();
+                } else {
+                    this.records[index] = updatedRecord;
+                    if (window.KakeiStorage) {
+                        window.KakeiStorage.saveRecords(this.records);
+                    }
+                }
+
+                this.closeEditModal();
+                this.renderRecords();
+                this.updateSummary();
+
+                // 共同口座マネージャーの更新
+                if (window.KakeiJointAccountManager) {
+                    window.KakeiJointAccountManager.renderAll();
+                }
+
+                // カレンダー・グラフの再描画
+                if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
+                if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
+                if (window.KakeiAuthManager) window.KakeiAuthManager.updateAuthUI();
+
+                console.log('レコードを編集しました:', updatedRecord);
+            } catch (err) {
+                console.error('レコード更新エラー:', err);
+                alert('レコードの更新に失敗しました。通信状況をご確認のうえ、再度お試しください。\n' + (err.message || ''));
+            } finally {
+                if (saveModalBtn) saveModalBtn.disabled = false;
+            }
+        }
+    },
+
+    // レコードを削除
+    async deleteRecord(id) {
+        if (!confirm('このレコードを削除してもよろしいですか？')) {
+            return;
+        }
+
+        try {
+            if (window.KakeiStorage && typeof window.KakeiStorage.deleteRecordAsync === 'function') {
+                await window.KakeiStorage.deleteRecordAsync(id);
+                this.records = window.KakeiStorage.loadRecords();
+            } else {
+                this.records = this.records.filter(record => record.id !== id);
+                if (window.KakeiStorage) {
+                    window.KakeiStorage.saveRecords(this.records);
+                }
             }
 
-            this.closeEditModal();
             this.renderRecords();
             this.updateSummary();
 
@@ -406,34 +483,11 @@ const RecordManager = {
             // カレンダー・グラフの再描画
             if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
             if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
-
-            console.log('レコードを編集しました:', this.records[index]);
+            if (window.KakeiAuthManager) window.KakeiAuthManager.updateAuthUI();
+        } catch (err) {
+            console.error('レコード削除エラー:', err);
+            alert('レコードの削除に失敗しました。通信状況をご確認のうえ、再度お試しください。\n' + (err.message || ''));
         }
-    },
-
-    // レコードを削除
-    deleteRecord(id) {
-        if (!confirm('このレコードを削除してもよろしいですか？')) {
-            return;
-        }
-
-        this.records = this.records.filter(record => record.id !== id);
-
-        if (window.KakeiStorage) {
-            window.KakeiStorage.saveRecords(this.records);
-        }
-
-        this.renderRecords();
-        this.updateSummary();
-
-        // 共同口座マネージャーの更新
-        if (window.KakeiJointAccountManager) {
-            window.KakeiJointAccountManager.renderAll();
-        }
-
-        // カレンダー・グラフの再描画
-        if (window.KakeiCalendarManager) window.KakeiCalendarManager.refreshCalendar();
-        if (window.KakeiChartManager) window.KakeiChartManager.refreshCharts();
     },
 
     // 一覧の描画

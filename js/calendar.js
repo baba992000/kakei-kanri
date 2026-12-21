@@ -51,8 +51,10 @@ const CalendarManager = {
             monthTitle.textContent = `${year}年${month + 1}月`;
         }
 
-        // レコードデータを読み込む
-        const records = window.KakeiStorage ? window.KakeiStorage.loadRecords() : [];
+        // レコードデータを読み込む（メモリキャッシュ優先）
+        const records = window.KakeiRecordManager
+            ? window.KakeiRecordManager.records
+            : (window.KakeiStorage ? window.KakeiStorage.loadRecords() : []);
 
         // 対象月のレコードを日付ごとに集計する
         const dailySummary = {};

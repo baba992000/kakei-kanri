@@ -28,6 +28,10 @@ const SpeechManager = {
     // 設定読み込み
     loadSettings() {
         try {
+            if (window.KakeiStorage && typeof window.KakeiStorage.loadSpeechSettings === 'function') {
+                this.settings = window.KakeiStorage.loadSpeechSettings();
+                return;
+            }
             const saved = localStorage.getItem('kakei_speech_settings');
             if (saved) {
                 this.settings = Object.assign(this.settings, JSON.parse(saved));
@@ -40,10 +44,25 @@ const SpeechManager = {
     // 設定保存
     saveSettings() {
         try {
+            if (window.KakeiStorage && typeof window.KakeiStorage.saveSpeechSettings === 'function') {
+                window.KakeiStorage.saveSpeechSettings(this.settings);
+                if (window.KakeiStorage.isCloudActive()) {
+                    const appSettings = window.KakeiSettingsManager ? window.KakeiSettingsManager.settings : null;
+                    window.KakeiStorage.saveSettingsAsync(appSettings, this.settings)
+                        .catch(err => console.warn('音声設定のクラウド保存に失敗しました:', err));
+                }
+                return;
+            }
             localStorage.setItem('kakei_speech_settings', JSON.stringify(this.settings));
         } catch (e) {
             console.warn('音声設定の保存に失敗しました:', e);
         }
+    },
+
+    // ストレージから音声設定を再読み込み
+    reloadFromStorage() {
+        this.loadSettings();
+        this.updateSettingsUI();
     },
 
     // 音声認識のセットアップ
@@ -835,7 +854,9 @@ const SpeechManager = {
 
     // 今月の状況レポートテキストの生成
     generateSummaryReportText() {
-        const records = window.KakeiStorage ? window.KakeiStorage.loadRecords() : [];
+        const records = window.KakeiRecordManager
+            ? window.KakeiRecordManager.records
+            : (window.KakeiStorage ? window.KakeiStorage.loadRecords() : []);
         const now = new Date();
         const currentYear = now.getFullYear();
         const currentMonth = now.getMonth() + 1;
